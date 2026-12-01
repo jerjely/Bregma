@@ -45,7 +45,13 @@ class Atlas:
             )
 
         self.annotation: np.ndarray = self.bg.annotation
-        self.reference: np.ndarray = self.bg.reference
+        # 'reference' is a deprecated alias for 'template' in newer
+        # brainglobe releases; prefer the new name where it exists
+        self.reference: np.ndarray = getattr(
+            self.bg, "template", None
+        )
+        if self.reference is None:
+            self.reference = self.bg.reference
         self.res_ap, self.res_dv, self.res_ml = (
             float(r) for r in self.bg.resolution
         )

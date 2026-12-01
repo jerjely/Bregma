@@ -198,7 +198,8 @@ def main(argv: list[str] | None = None) -> int:
 
     lut, present = build_palette(annotation)
     index_vol = lut[annotation]
-    grey_vol = to_grey(bg.reference)
+    template = getattr(bg, "template", None)
+    grey_vol = to_grey(template if template is not None else bg.reference)
 
     args.out.mkdir(parents=True, exist_ok=True)
 
