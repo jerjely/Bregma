@@ -101,13 +101,23 @@ jobs:
           }
           Write-Host "python312.dll present: $((Get-Item $dll).Length) bytes"
 
-      # Upload the folder itself. Zipping it first and uploading the zip
-      # produces a zip inside a zip, and PowerShell's Compress-Archive has
-      # dropped files from PyInstaller output before.
+      # Wrap the folder into a single installer, so what people download is
+      # one Setup.exe rather than a zip with a loose executable beside an
+      # _internal folder.
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc installers\bregma.iss
+          Get-ChildItem installers\*.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: Bregma-Windows-x64
-          path: dist/Bregma/
+          path: installers/Bregma-Setup-x64.exe
           if-no-files-found: error
 
   release:
