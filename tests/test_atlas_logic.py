@@ -160,3 +160,13 @@ def test_sagittal_mask_matches_coronal(atlas):
     sag = atlas.sagittal_mask("SUB", ml_i)
     assert sag[15, 13]
     assert not sag[0, 13]
+
+
+def test_known_structures_are_recognised_by_acronym(atlas):
+    assert atlas.has_structure("SUB")
+    assert atlas.has_structure("CTX")
+
+
+def test_unknown_acronyms_are_rejected_rather_than_raising(atlas):
+    assert not atlas.has_structure("NOPE")
+    assert not atlas.has_structure("")

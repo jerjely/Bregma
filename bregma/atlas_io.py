@@ -174,6 +174,13 @@ class Atlas:
             pass
         return tuple(sorted(ids))
 
+    def has_structure(self, acronym: str) -> bool:
+        """Whether this atlas knows the acronym, without reaching inside it."""
+        try:
+            return bool(self._descendant_ids(acronym))
+        except (KeyError, AttributeError):
+            return False
+
     def slice_mask(self, acronym: str, ap_i: int) -> np.ndarray:
         """Boolean mask of a structure (with descendants) on one AP slice."""
         ids = np.asarray(self._descendant_ids(acronym))

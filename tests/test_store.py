@@ -130,3 +130,20 @@ def test_a_link_without_a_skull_measurement_still_opens():
     back = store.from_link("https://x.io/bregma/?ap=400&dv=80&ml=280")
     assert back["bregma_lambda_mm"] is None
     assert back["ap"] == 400
+
+
+def test_link_carries_the_structure_for_highlighting():
+    back = store.from_link(store.share_link(site()))
+    assert back["structure"] == "SUB"
+
+
+def test_link_without_a_structure_still_opens():
+    back = store.from_link("https://x.io/bregma/?ap=400&dv=80&ml=280&bl=4.2")
+    assert back["structure"] == ""
+    assert back["ap"] == 400
+
+
+def test_structure_is_encoded_like_the_web_viewer():
+    link = store.share_link(site(structure="SCs/g"))
+    assert "s=SCs%2Fg" in link
+    assert store.from_link(link)["structure"] == "SCs/g"

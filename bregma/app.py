@@ -717,6 +717,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def _goto_site(self, row: int, _column: int = 0):
         if 0 <= row < len(self.sites):
             s = self.sites[row]
+            # bring the structure's highlight back with the position
+            acronym = s.get("structure")
+            if acronym and self.atlas.has_structure(acronym):
+                self.structure = acronym
+                self._update_extent_label()
             self.ap_i, self.dv_i, self.ml_i = s["ap"], s["dv"], s["ml"]
             self._clamp()
             self.ap_slider.blockSignals(True)

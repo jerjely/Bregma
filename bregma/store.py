@@ -94,6 +94,8 @@ def share_link(site: dict, base: str = WEB_BASE) -> str:
         f"ml={site['ml']}",
         f"bl={site['bregma_lambda_mm']}",
     ]
+    if site.get("structure"):
+        parts.append("s=" + quote(str(site["structure"]), safe=""))
     if site.get("label"):
         parts.append("label=" + quote(str(site["label"]), safe=""))
     return base + "?" + "&".join(parts)
@@ -120,5 +122,6 @@ def from_link(url: str) -> dict | None:
         out["bregma_lambda_mm"] = float(params["bl"])
     except (KeyError, ValueError):
         out["bregma_lambda_mm"] = None
+    out["structure"] = params.get("s", "")
     out["label"] = params.get("label", "")
     return out

@@ -63,6 +63,7 @@ jobs:
         with:
           name: Bregma-macOS-${{ matrix.arch }}
           path: Bregma-macOS-${{ matrix.arch }}.pkg
+          if-no-files-found: error
 
   windows:
     name: Windows x64
@@ -87,13 +88,27 @@ jobs:
           --add-data "assets;assets"
           bregma/__main__.py
 
-      - name: Zip
-        run: Compress-Archive -Path dist/Bregma/* -DestinationPath Bregma-Windows-x64.zip
+      # Check the build before shipping it: PyInstaller is quiet about a
+      # runtime it failed to collect, and the failure only shows up as
+      # "Failed to load Python DLL" on the user's machine.
+      - name: Verify the bundle
+        shell: pwsh
+        run: |
+          $dll = "dist/Bregma/_internal/python312.dll"
+          if (-not (Test-Path $dll)) {
+            Get-ChildItem dist/Bregma/_internal | Select-Object -First 40
+            throw "python312.dll is missing from the bundle"
+          }
+          Write-Host "python312.dll present: $((Get-Item $dll).Length) bytes"
 
+      # Upload the folder itself. Zipping it first and uploading the zip
+      # produces a zip inside a zip, and PowerShell's Compress-Archive has
+      # dropped files from PyInstaller output before.
       - uses: actions/upload-artifact@v4
         with:
           name: Bregma-Windows-x64
-          path: Bregma-Windows-x64.zip
+          path: dist/Bregma/
+          if-no-files-found: error
 
   release:
     needs: [macos, windows]
