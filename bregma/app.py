@@ -764,6 +764,16 @@ def _dark_palette(app: QtWidgets.QApplication):
     app.setPalette(p)
 
 
+def _icon_candidates() -> list[Path]:
+    """Where the icon may live: inside a frozen bundle, or in the repo."""
+    here = Path(__file__).resolve().parent
+    roots = [here.parent]
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        roots.insert(0, Path(bundle))
+    return [root / "assets" / "bregma.png" for root in roots]
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -777,9 +787,10 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QtWidgets.QApplication(sys.argv[:1])
     _dark_palette(app)
-    icon_path = Path(__file__).resolve().parent.parent / "assets" / "bregma.png"
-    if icon_path.exists():
-        app.setWindowIcon(QtGui.QIcon(str(icon_path)))
+    for icon_path in _icon_candidates():
+        if icon_path.exists():
+            app.setWindowIcon(QtGui.QIcon(str(icon_path)))
+            break
 
     splash = QtWidgets.QLabel(
         f"\n  Loading {args.atlas} ...\n  The first run downloads the atlas, "

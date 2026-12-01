@@ -6,6 +6,7 @@ planned on the desktop stops opening on the right voxel on a phone.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -147,3 +148,22 @@ def test_structure_is_encoded_like_the_web_viewer():
     link = store.share_link(site(structure="SCs/g"))
     assert "s=SCs%2Fg" in link
     assert store.from_link(link)["structure"] == "SCs/g"
+
+
+def test_frozen_entry_point_uses_an_absolute_import():
+    """PyInstaller runs its entry script without a parent package.
+
+    A relative import there fails at startup with 'attempted relative import
+    with no known parent package', which only shows up in the built app.
+    """
+    source = (Path(__file__).resolve().parents[1] / "run_bregma.py").read_text()
+    assert "from bregma.app import main" in source
+    assert "from ." not in source
+
+
+def test_the_workflow_builds_from_that_entry_point():
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/build.yml"
+    ).read_text()
+    assert "run_bregma.py" in workflow
+    assert "bregma/__main__.py" not in workflow

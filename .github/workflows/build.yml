@@ -47,7 +47,7 @@ jobs:
             --collect-all brainglobe_atlasapi \
             --collect-all pyqtgraph \
             --add-data "assets:assets" \
-            bregma/__main__.py
+            run_bregma.py
 
       - name: Package .pkg
         run: |
@@ -86,7 +86,7 @@ jobs:
           --collect-all brainglobe_atlasapi
           --collect-all pyqtgraph
           --add-data "assets;assets"
-          bregma/__main__.py
+          run_bregma.py
 
       # Check the build before shipping it: PyInstaller is quiet about a
       # runtime it failed to collect, and the failure only shows up as
