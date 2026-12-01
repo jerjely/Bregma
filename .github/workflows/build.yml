@@ -1,0 +1,110 @@
+name: Build installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+          - arch: x86_64
+            runner: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller
+
+      - name: Build the icon
+        run: |
+          mkdir -p build/bregma.iconset
+          for pair in "16 16x16" "32 16x16@2x" "32 32x32" "64 32x32@2x" \
+                      "128 128x128" "256 128x128@2x" "256 256x256" \
+                      "512 256x256@2x" "512 512x512" "1024 512x512@2x"; do
+            set -- $pair
+            cp "assets/bregma_$1.png" "build/bregma.iconset/icon_$2.png" || true
+          done
+          iconutil -c icns build/bregma.iconset -o assets/bregma.icns
+
+      - name: PyInstaller
+        run: |
+          pyinstaller --noconfirm --windowed --name Bregma \
+            --icon assets/bregma.icns \
+            --osx-bundle-identifier hu.pte.jerjely.bregma \
+            --collect-all brainglobe_atlasapi \
+            --collect-all pyqtgraph \
+            --add-data "assets:assets" \
+            bregma/__main__.py
+
+      - name: Package .pkg
+        run: |
+          mkdir -p payload/Applications
+          cp -R dist/Bregma.app payload/Applications/
+          pkgbuild --root payload \
+                   --identifier hu.pte.jerjely.bregma \
+                   --version 0.1.0 \
+                   --install-location / \
+                   "Bregma-macOS-${{ matrix.arch }}.pkg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bregma-macOS-${{ matrix.arch }}
+          path: Bregma-macOS-${{ matrix.arch }}.pkg
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller
+
+      - name: PyInstaller
+        run: >
+          pyinstaller --noconfirm --windowed --name Bregma
+          --icon assets/bregma.ico
+          --collect-all brainglobe_atlasapi
+          --collect-all pyqtgraph
+          --add-data "assets;assets"
+          bregma/__main__.py
+
+      - name: Zip
+        run: Compress-Archive -Path dist/Bregma/* -DestinationPath Bregma-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bregma-Windows-x64
+          path: Bregma-Windows-x64.zip
+
+  release:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*

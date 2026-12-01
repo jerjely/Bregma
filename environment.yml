@@ -1,0 +1,13 @@
+name: bregma
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - pillow
+  - pip
+  - pip:
+      - PySide6>=6.6
+      - pyqtgraph>=0.13.3
+      - brainglobe-atlasapi>=3.1.0
