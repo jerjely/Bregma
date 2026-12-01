@@ -7,8 +7,8 @@ the slice names the structure under the cursor.
 
 from __future__ import annotations
 
-import csv
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +16,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import APP_NAME, __version__
+from . import store
 from .atlas_io import Atlas
 from .transform import (
     DEFAULT_BL_REFERENCE_MM,
@@ -147,13 +148,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ap_i = atlas.n_ap // 2
         self.dv_i = atlas.n_dv // 3
         self.ml_i = int(atlas.n_ml * 0.62)
-        self.sites: list[dict] = []
+        self.sites: list[dict] = store.load_sites(store.sites_path())
+        self._syncing = False       # set while fields are written programmatically
 
         self.setWindowTitle(f"{APP_NAME} {__version__}  -  {atlas.name}")
         self.resize(1480, 940)
         self._build_ui()
         self._refresh_slices()
         self._refresh_readout()
+        self._rebuild_site_table()
         QtCore.QTimer.singleShot(60, self._fit_views)
 
     # ------------------------------------------------------------------ #
@@ -283,18 +286,58 @@ class MainWindow(QtWidgets.QMainWindow):
         # --- readout --------------------------------------------------- #
         read = QtWidgets.QGroupBox("Injection coordinates")
         rlay = QtWidgets.QVBoxLayout(read)
-        self.readout = QtWidgets.QLabel()
-        self.readout.setTextFormat(QtCore.Qt.RichText)
-        self.readout.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        rlay.addWidget(self.readout)
+
+        self.here_label = QtWidgets.QLabel("-")
+        self.here_label.setWordWrap(True)
+        self.here_label.setStyleSheet(f"color: {ACCENT}; font-weight: 600;")
+        rlay.addWidget(self.here_label)
+
+        # Each field is one way of naming the same voxel: type into any of
+        # them and the marker moves, the rest follow.
+        grid = QtWidgets.QFormLayout()
+        self.f_ap_bregma = self._coord_spin(-10, 10)
+        self.f_ap_lambda = self._coord_spin(-10, 10)
+        self.f_ml = self._coord_spin(0, 8)
+        self.f_dv_surface = self._coord_spin(-12, 2)
+        self.f_dv_bregma = self._coord_spin(-12, 2)
+
+        self.side_combo = QtWidgets.QComboBox()
+        self.side_combo.addItems(["left", "right"])
+        self.side_combo.currentTextChanged.connect(self._on_field_edited)
+
+        ml_row = QtWidgets.QWidget()
+        ml_lay = QtWidgets.QHBoxLayout(ml_row)
+        ml_lay.setContentsMargins(0, 0, 0, 0)
+        ml_lay.addWidget(self.f_ml, 1)
+        ml_lay.addWidget(self.side_combo)
+
+        grid.addRow("AP from bregma", self.f_ap_bregma)
+        grid.addRow("AP from lambda", self.f_ap_lambda)
+        grid.addRow("ML from midline", ml_row)
+        grid.addRow("DV from dura", self.f_dv_surface)
+        grid.addRow("DV from bregma", self.f_dv_bregma)
+        self.scale_label = QtWidgets.QLabel("1.000")
+        self.scale_label.setStyleSheet("color: #999;")
+        grid.addRow("AP scale", self.scale_label)
+        rlay.addLayout(grid)
+
+        label_row = QtWidgets.QHBoxLayout()
+        self.site_label_edit = QtWidgets.QLineEdit()
+        self.site_label_edit.setPlaceholderText("label, e.g. m14 left")
+        label_row.addWidget(self.site_label_edit, 1)
+        add_btn = QtWidgets.QPushButton("Save site")
+        add_btn.clicked.connect(self._add_site)
+        label_row.addWidget(add_btn)
+        rlay.addLayout(label_row)
 
         btn_row = QtWidgets.QHBoxLayout()
-        copy_btn = QtWidgets.QPushButton("Copy")
-        copy_btn.clicked.connect(self._copy_coords)
-        btn_row.addWidget(copy_btn)
-        add_btn = QtWidgets.QPushButton("Add as site")
-        add_btn.clicked.connect(self._add_site)
-        btn_row.addWidget(add_btn)
+        for text, slot in (
+            ("Copy", self._copy_coords),
+            ("Copy link", self._copy_link),
+        ):
+            b = QtWidgets.QPushButton(text)
+            b.clicked.connect(slot)
+            btn_row.addWidget(b)
         rlay.addLayout(btn_row)
         layout.addWidget(read)
 
@@ -312,11 +355,13 @@ class MainWindow(QtWidgets.QMainWindow):
         slay = QtWidgets.QVBoxLayout(sites)
         self.site_table = QtWidgets.QTableWidget(0, 5)
         self.site_table.setHorizontalHeaderLabels(
-            ["Structure", "AP (breg)", "AP (lam)", "ML", "DV (surf)"]
+            ["Label", "AP (breg)", "AP (lam)", "ML", "DV (surf)"]
         )
         self.site_table.horizontalHeader().setSectionResizeMode(
             QtWidgets.QHeaderView.Stretch
         )
+        self.site_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.site_table.cellClicked.connect(self._goto_site)
         slay.addWidget(self.site_table)
         srow = QtWidgets.QHBoxLayout()
         rm_btn = QtWidgets.QPushButton("Remove selected")
@@ -325,6 +370,9 @@ class MainWindow(QtWidgets.QMainWindow):
         exp_btn = QtWidgets.QPushButton("Export CSV")
         exp_btn.clicked.connect(self._export_csv)
         srow.addWidget(exp_btn)
+        copy_all_btn = QtWidgets.QPushButton("Copy all")
+        copy_all_btn.clicked.connect(self._copy_all)
+        srow.addWidget(copy_all_btn)
         slay.addLayout(srow)
         layout.addWidget(sites, 1)
 
@@ -423,27 +471,94 @@ class MainWindow(QtWidgets.QMainWindow):
         ap_mm = self.frame.ap_from_bregma(self.ap_i * self.atlas.res_ap)
         self.ap_slice_label.setText(f"#{self.ap_i}   AP {ap_mm:+.2f} mm")
 
+    def _coord_spin(self, lo: float, hi: float) -> QtWidgets.QDoubleSpinBox:
+        box = QtWidgets.QDoubleSpinBox()
+        box.setRange(lo, hi)
+        box.setDecimals(2)
+        box.setSingleStep(0.05)
+        box.setSuffix(" mm")
+        box.setKeyboardTracking(False)      # wait for Enter or focus-out
+        box.editingFinished.connect(self._on_field_edited)
+        return box
+
+    def _set_fields(self, d: dict):
+        """Write the computed values back without retriggering the handlers."""
+        self._syncing = True
+        try:
+            self.f_ap_bregma.setValue(d["ap_bregma_mm"])
+            self.f_ap_lambda.setValue(d["ap_lambda_mm"])
+            self.f_ml.setValue(d["ml_mm"])
+            self.side_combo.setCurrentText(d["ml_side"])
+            if d["dv_surface_mm"] is not None:
+                self.f_dv_surface.setValue(d["dv_surface_mm"])
+            self.f_dv_surface.setEnabled(d["dv_surface_mm"] is not None)
+            self.f_dv_bregma.setValue(d["dv_bregma_mm"])
+            self.scale_label.setText(f"{d['scale']:.3f}")
+        finally:
+            self._syncing = False
+
+    def _on_field_edited(self, *_):
+        """Move the marker to whichever coordinate the person just typed."""
+        if self._syncing:
+            return
+        sender = self.sender()
+        res = self.atlas
+
+        if sender is self.f_ap_bregma:
+            self.ap_i = round(
+                self.frame.ap_um_from_bregma_mm(self.f_ap_bregma.value())
+                / res.res_ap
+            )
+        elif sender is self.f_ap_lambda:
+            ap_mm = self.f_ap_lambda.value() - self.frame.bl_measured_mm
+            self.ap_i = round(
+                self.frame.ap_um_from_bregma_mm(ap_mm) / res.res_ap
+            )
+        elif sender in (self.f_ml, self.side_combo):
+            self.ml_i = round(
+                self.frame.ml_um_from_mm(
+                    abs(self.f_ml.value()), self.side_combo.currentText()
+                )
+                / res.res_ml
+            )
+        elif sender is self.f_dv_surface:
+            surface = self.atlas.surface_dv_um(self.ap_i, self.ml_i)
+            if surface is None:
+                return
+            self.dv_i = round(
+                self.frame.dv_um_from_surface_mm(
+                    self.f_dv_surface.value(), surface
+                )
+                / res.res_dv
+            )
+        elif sender is self.f_dv_bregma:
+            self.dv_i = round(
+                self.frame.dv_um_from_bregma_mm(self.f_dv_bregma.value())
+                / res.res_dv
+            )
+        else:
+            return
+
+        self._clamp()
+        self.ap_slider.blockSignals(True)
+        self.ap_slider.setValue(self.ap_i)
+        self.ap_slider.blockSignals(False)
+        self._refresh_slices()
+        self._refresh_readout()
+
+    def _clamp(self):
+        self.ap_i = max(0, min(self.atlas.n_ap - 1, self.ap_i))
+        self.dv_i = max(0, min(self.atlas.n_dv - 1, self.dv_i))
+        self.ml_i = max(0, min(self.atlas.n_ml - 1, self.ml_i))
+
     def _refresh_readout(self):
         ap_um, dv_um, ml_um = self.atlas.index_to_um(self.ap_i, self.dv_i, self.ml_i)
         surface = self.atlas.surface_dv_um(self.ap_i, self.ml_i)
         d = self.frame.describe(ap_um, dv_um, ml_um, surface)
         here = self.atlas.at_index(self.ap_i, self.dv_i, self.ml_i)
 
-        dv_surf = (
-            f"{d['dv_surface_mm']:+.2f} mm" if d["dv_surface_mm"] is not None else "n/a"
-        )
-        self.readout.setText(
-            f"<div style='font-size:13px; line-height:155%'>"
-            f"<b>At the marker:</b> {here.label}<br>"
-            f"<hr>"
-            f"<b>AP</b> &nbsp;{d['ap_bregma_mm']:+.2f} mm from bregma<br>"
-            f"<b>AP</b> &nbsp;{d['ap_lambda_mm']:+.2f} mm from lambda<br>"
-            f"<b>ML</b> &nbsp;{d['ml_mm']:.2f} mm ({d['ml_side']})<br>"
-            f"<b>DV</b> &nbsp;{dv_surf} from the dura at the burr hole<br>"
-            f"<b>DV</b> &nbsp;{d['dv_bregma_mm']:+.2f} mm from the surface at bregma<br>"
-            f"<hr><span style='color:#999'>AP scale factor {d['scale']:.3f}</span>"
-            f"</div>"
-        )
+        self.here_label.setText(here.label)
+        self._set_fields(d)
         self._refresh_track()
 
     def _refresh_track(self):
@@ -517,6 +632,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ml_i: int | None = None,
         label: str | None = None,
     ) -> dict:
+        """Freeze the current position into a record, as the web viewer does."""
         ap_i = self.ap_i if ap_i is None else ap_i
         dv_i = self.dv_i if dv_i is None else dv_i
         ml_i = self.ml_i if ml_i is None else ml_i
@@ -525,42 +641,54 @@ class MainWindow(QtWidgets.QMainWindow):
         surface = self.atlas.surface_dv_um(ap_i, ml_i)
         d = self.frame.describe(ap_um, dv_um, ml_um, surface)
         here = self.atlas.at_index(ap_i, dv_i, ml_i)
+        chosen = label if label is not None else self.site_label_edit.text().strip()
+
         return {
-            "ap_i": ap_i,
-            "dv_i": dv_i,
-            "ml_i": ml_i,
-            "label": label or self.structure or here.acronym,
+            "label": chosen or self.structure or here.acronym,
             "structure": here.acronym,
+            "ap": ap_i,
+            "dv": dv_i,
+            "ml": ml_i,
             "ap_bregma_mm": d["ap_bregma_mm"],
             "ap_lambda_mm": d["ap_lambda_mm"],
             "ml_mm": d["ml_mm"],
             "ml_side": d["ml_side"],
             "dv_surface_mm": d["dv_surface_mm"],
             "dv_bregma_mm": d["dv_bregma_mm"],
-            "bregma_lambda_mm": self.frame.bl_measured_mm,
+            "bregma_lambda_mm": round(self.frame.bl_measured_mm, 2),
+            "saved": datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
 
     def _copy_coords(self):
-        d = self._site_dict()
-        text = (
-            f"{d['structure']}  AP {d['ap_bregma_mm']:+.2f} from bregma "
-            f"({d['ap_lambda_mm']:+.2f} from lambda), "
-            f"ML {d['ml_mm']:.2f} {d['ml_side']}, "
-            f"DV {d['dv_surface_mm']:+.2f} from dura"
+        QtGui.QGuiApplication.clipboard().setText(
+            store.to_text([self._site_dict()])
         )
-        QtGui.QGuiApplication.clipboard().setText(text)
         self.status.showMessage("Coordinates copied", 2500)
+
+    def _copy_link(self):
+        """A link that reopens the browser version on this exact voxel."""
+        link = store.share_link(self._site_dict())
+        QtGui.QGuiApplication.clipboard().setText(link)
+        self.status.showMessage("Link copied - opens the web version here", 4000)
+
+    def _copy_all(self):
+        if not self.sites:
+            return
+        QtGui.QGuiApplication.clipboard().setText(store.to_text(self.sites))
+        self.status.showMessage(f"Copied {len(self.sites)} site(s)", 3000)
+
+    def _persist(self):
+        if not store.save_sites(store.sites_path(), self.sites):
+            self.status.showMessage("Could not save the site list to disk", 5000)
+        self._rebuild_site_table()
 
     def _add_site(self):
         self.sites.append(self._site_dict())
-        self._rebuild_site_table()
+        self.site_label_edit.clear()
+        self._persist()
 
     def _recompute_sites(self):
-        """Re-derive every planned site after the frame settings change."""
-        self.sites = [
-            self._site_dict(s["ap_i"], s["dv_i"], s["ml_i"], s["label"])
-            for s in self.sites
-        ]
+        """Nothing to do: saved sites are frozen as planned, like the web app."""
         self._rebuild_site_table()
 
     def _rebuild_site_table(self):
@@ -569,35 +697,44 @@ class MainWindow(QtWidgets.QMainWindow):
             r = self.site_table.rowCount()
             self.site_table.insertRow(r)
             for c, key in enumerate(
-                ["structure", "ap_bregma_mm", "ap_lambda_mm", "ml_mm", "dv_surface_mm"]
+                ["label", "ap_bregma_mm", "ap_lambda_mm", "ml_mm", "dv_surface_mm"]
             ):
-                value = d[key]
-                text = f"{value:+.2f}" if isinstance(value, float) else str(value)
+                value = d.get(key)
+                if isinstance(value, float):
+                    text = f"{value:+.2f}"
+                elif value is None:
+                    text = "n/a"
+                else:
+                    text = str(value)
                 self.site_table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
 
     def _remove_site(self):
         rows = sorted({i.row() for i in self.site_table.selectedIndexes()}, reverse=True)
         for r in rows:
-            self.site_table.removeRow(r)
             del self.sites[r]
+        self._persist()
+
+    def _goto_site(self, row: int, _column: int = 0):
+        if 0 <= row < len(self.sites):
+            s = self.sites[row]
+            self.ap_i, self.dv_i, self.ml_i = s["ap"], s["dv"], s["ml"]
+            self._clamp()
+            self.ap_slider.blockSignals(True)
+            self.ap_slider.setValue(self.ap_i)
+            self.ap_slider.blockSignals(False)
+            self._refresh_slices()
+            self._refresh_readout()
 
     def _export_csv(self):
         if not self.sites:
-            QtWidgets.QMessageBox.information(
-                self, APP_NAME, "No sites added yet."
-            )
+            QtWidgets.QMessageBox.information(self, APP_NAME, "No sites saved yet.")
             return
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, "Export sites", "injection_sites.csv", "CSV (*.csv)"
         )
         if not path:
             return
-        with open(path, "w", newline="") as fh:
-            writer = csv.DictWriter(
-                fh, fieldnames=SITE_COLUMNS, extrasaction="ignore"
-            )
-            writer.writeheader()
-            writer.writerows(self.sites)
+        Path(path).write_text(store.to_csv(self.sites))
         self.status.showMessage(f"Saved {Path(path).name}", 4000)
 
 

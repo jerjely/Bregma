@@ -153,6 +153,10 @@ class StereotaxicFrame:
         signed = abs(ml_mm) if side == self.ml_increases_to else -abs(ml_mm)
         return self.midline_ml_um + signed * 1000.0 / self.lateral_scale
 
+    def dv_um_from_surface_mm(self, dv_mm: float, surface_dv_um: float) -> float:
+        """Inverse of :meth:`dv_from_surface`: where a typed depth lands."""
+        return surface_dv_um - dv_mm * 1000.0 / self.lateral_scale
+
     def dv_um_from_bregma_mm(self, dv_mm: float) -> float:
         """Inverse of :meth:`dv_from_bregma`."""
         return self.bregma_dv_um - dv_mm * 1000.0 / self.lateral_scale

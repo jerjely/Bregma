@@ -1,0 +1,132 @@
+"""Saved sites: persistence, export and the share link.
+
+The link format is shared with the web viewer, so these mirror
+bregma/tests/sites.test.js on the site side. If the two drift, a link
+planned on the desktop stops opening on the right voxel on a phone.
+"""
+
+import json
+
+import pytest
+
+from bregma import store
+
+SITE = {
+    "label": "m14 left", "structure": "SUB",
+    "ap": 400, "dv": 80, "ml": 280,
+    "ap_bregma_mm": -3.4, "ap_lambda_mm": 0.8,
+    "ml_mm": 2.0, "ml_side": "right",
+    "dv_surface_mm": -1.75, "dv_bregma_mm": -2.03,
+    "bregma_lambda_mm": 4.2, "saved": "2026-12-01 08:30",
+}
+
+
+def site(**over):
+    return {**SITE, **over}
+
+
+# ------------------------------------------------------------ storage -- #
+def test_sites_round_trip(tmp_path):
+    p = tmp_path / "sites.json"
+    assert store.save_sites(p, [site(), site(label="second")])
+    back = store.load_sites(p)
+    assert len(back) == 2
+    assert back[1]["label"] == "second"
+
+
+def test_missing_file_gives_an_empty_list(tmp_path):
+    assert store.load_sites(tmp_path / "nothing.json") == []
+
+
+def test_corrupt_file_does_not_raise(tmp_path):
+    p = tmp_path / "sites.json"
+    p.write_text("{ not json")
+    assert store.load_sites(p) == []
+    p.write_text('{"a": 1}')
+    assert store.load_sites(p) == []
+
+
+def test_parent_directory_is_created(tmp_path):
+    p = tmp_path / "deep" / "nested" / "sites.json"
+    assert store.save_sites(p, [site()])
+    assert json.loads(p.read_text())[0]["label"] == "m14 left"
+
+
+def test_unwritable_location_is_reported_not_raised(tmp_path):
+    clash = tmp_path / "file"
+    clash.write_text("x")
+    assert store.save_sites(clash / "sites.json", [site()]) is False
+
+
+def test_default_path_is_absolute_and_named():
+    p = store.sites_path()
+    assert p.is_absolute()
+    assert p.suffix == ".json"
+
+
+# --------------------------------------------------------------- csv -- #
+def test_csv_has_a_header_and_one_row_per_site():
+    rows = store.to_csv([site(), site(label="b")]).strip().split("\n")
+    assert rows[0] == ",".join(store.COLUMNS)
+    assert len(rows) == 3
+
+
+def test_csv_ignores_extra_keys_like_voxel_indices():
+    csv_text = store.to_csv([site()])
+    assert "400" not in csv_text.split("\n")[1].split(",")[0]
+    assert "ap_bregma_mm" in csv_text
+
+
+def test_csv_quotes_a_label_containing_a_comma():
+    row = store.to_csv([site(label='m14, "left"')]).strip().split("\n")[1]
+    assert row.startswith('"m14, ""left"""')
+
+
+def test_text_export_is_one_line_per_site():
+    line = store.to_text([site()])
+    assert "m14 left: AP -3.40" in line
+    assert "lambda +0.80" in line
+    assert "ML 2.00 right" in line
+    assert "DV -1.75 from dura" in line
+
+
+def test_text_export_handles_a_missing_depth():
+    assert "DV n/a" in store.to_text([site(dv_surface_mm=None)])
+
+
+# ------------------------------------------------------------- links -- #
+def test_link_round_trips_through_the_web_format():
+    link = store.share_link(site())
+    back = store.from_link(link)
+    assert (back["ap"], back["dv"], back["ml"]) == (400, 80, 280)
+    assert back["bregma_lambda_mm"] == pytest.approx(4.2)
+    assert back["label"] == "m14 left"
+
+
+def test_link_points_at_the_published_viewer():
+    assert store.share_link(site()).startswith(store.WEB_BASE + "?")
+
+
+def test_link_encodes_awkward_labels():
+    link = store.share_link(site(label="m14, left & deep"))
+    assert " " not in link
+    assert store.from_link(link)["label"] == "m14, left & deep"
+
+
+def test_existing_query_or_fragment_is_dropped_not_stacked():
+    link = store.share_link(site(), base="https://x.io/bregma/?ap=1#frag")
+    assert link.count("?") == 1
+    assert "#" not in link
+    assert link.count("ap=") == 1
+
+
+def test_a_link_without_a_voxel_is_rejected():
+    assert store.from_link("https://x.io/bregma/?bl=4.2&label=stray") is None
+    assert store.from_link("https://x.io/bregma/") is None
+    assert store.from_link("not a url") is None
+
+
+def test_a_link_without_a_skull_measurement_still_opens():
+    back = store.from_link("https://x.io/bregma/?ap=400&dv=80&ml=280")
+    assert back["bregma_lambda_mm"] is None
+    assert back["ap"] == 400

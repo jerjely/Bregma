@@ -131,3 +131,17 @@ def test_describe_without_surface():
     f = frame()
     d = f.describe(DEFAULT_BREGMA_AP_UM, DEFAULT_BREGMA_DV_UM, MIDLINE)
     assert d["dv_surface_mm"] is None
+
+
+def test_depth_typed_from_the_dura_round_trips():
+    f = frame()
+    surface = 640.0
+    for dv_mm in (-0.5, -1.75, -3.0):
+        um = f.dv_um_from_surface_mm(dv_mm, surface)
+        assert f.dv_from_surface(um, surface) == pytest.approx(dv_mm)
+
+
+def test_typed_depth_respects_the_lateral_scaling_switch():
+    f = frame(bl_measured_mm=4.6, scale_ml_dv=True)
+    um = f.dv_um_from_surface_mm(-2.0, 500.0)
+    assert f.dv_from_surface(um, 500.0) == pytest.approx(-2.0)
