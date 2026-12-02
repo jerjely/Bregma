@@ -46,8 +46,17 @@ jobs:
             --osx-bundle-identifier hu.pte.jerjely.bregma \
             --collect-all brainglobe_atlasapi \
             --collect-all pyqtgraph \
+            --collect-all wasmtime \
+            --collect-all itkwasm \
+            --collect-all ngff_zarr \
             --add-data "assets:assets" \
             run_bregma.py
+
+      # Run the frozen app once: a library reached only at run time (wasmtime,
+      # via ngff-zarr) can be missing from the bundle and nothing says so until
+      # someone opens the installed app.
+      - name: Self-test the bundle
+        run: ./dist/Bregma.app/Contents/MacOS/Bregma --selftest
 
       - name: Package .pkg
         run: |
@@ -85,6 +94,9 @@ jobs:
           --icon assets/bregma.ico
           --collect-all brainglobe_atlasapi
           --collect-all pyqtgraph
+          --collect-all wasmtime
+          --collect-all itkwasm
+          --collect-all ngff_zarr
           --add-data "assets;assets"
           run_bregma.py
 
@@ -100,6 +112,13 @@ jobs:
             throw "python312.dll is missing from the bundle"
           }
           Write-Host "python312.dll present: $((Get-Item $dll).Length) bytes"
+
+      - name: Self-test the bundle
+        shell: pwsh
+        run: |
+          $exe = "dist/Bregma/Bregma.exe"
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "the built app could not load an atlas" }
 
       # Wrap the folder into a single installer, so what people download is
       # one Setup.exe rather than a zip with a loose executable beside an

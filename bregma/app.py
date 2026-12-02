@@ -774,6 +774,27 @@ def _icon_candidates() -> list[Path]:
     return [root / "assets" / "bregma.png" for root in roots]
 
 
+def selftest(atlas_name: str = "allen_mouse_100um") -> int:
+    """Load an atlas and exit, without starting the interface.
+
+    A frozen build can be missing a library that is only reached at run time -
+    wasmtime's DLL, loaded through ngff-zarr and itkwasm, is one such - and
+    the failure then surfaces as "Could not load the atlas" on a user's
+    machine. CI runs the built app with this flag so that gap fails the build
+    instead. A small atlas keeps the download quick.
+    """
+    try:
+        import wasmtime
+
+        wasmtime.Engine()                       # forces the dynamic library
+        atlas = Atlas(atlas_name)
+        print(f"selftest ok: {atlas.name} {atlas.annotation.shape}")
+        return 0
+    except Exception as exc:  # noqa: BLE001 - the point is to report anything
+        print(f"selftest FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -783,7 +804,15 @@ def main(argv: list[str] | None = None) -> int:
         default="allen_mouse_25um",
         help="BrainGlobe atlas name (allen_mouse_10um / 25um / 50um)",
     )
+    parser.add_argument(
+        "--selftest",
+        action="store_true",
+        help="load a small atlas and exit; used by the build to check the bundle",
+    )
     args = parser.parse_args(argv)
+
+    if args.selftest:
+        return selftest()
 
     app = QtWidgets.QApplication(sys.argv[:1])
     _dark_palette(app)
