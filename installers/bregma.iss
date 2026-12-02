@@ -32,7 +32,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=.
-OutputBaseFilename=Bregma-Setup-x64
+; the site matches /windows.*\.exe$/i to show a download button
+OutputBaseFilename=Bregma-Windows-x64-Setup
 SetupIconFile=..\assets\bregma.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max

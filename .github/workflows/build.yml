@@ -62,9 +62,11 @@ jobs:
         run: |
           mkdir -p payload/Applications
           cp -R dist/Bregma.app payload/Applications/
+          # take the version from the tag, so the package agrees with the release
+          VERSION="${GITHUB_REF_NAME#v}"
           pkgbuild --root payload \
                    --identifier hu.pte.jerjely.bregma \
-                   --version 0.1.0 \
+                   --version "${VERSION:-0.0.0}" \
                    --install-location / \
                    "Bregma-macOS-${{ matrix.arch }}.pkg"
 
@@ -116,9 +118,18 @@ jobs:
       - name: Self-test the bundle
         shell: pwsh
         run: |
-          $exe = "dist/Bregma/Bregma.exe"
-          & $exe --selftest
-          if ($LASTEXITCODE -ne 0) { throw "the built app could not load an atlas" }
+          # a windowed exe detaches from the shell, so the call operator
+          # returns at once and $LASTEXITCODE means nothing: wait explicitly
+          $log = "selftest.log"
+          $p = Start-Process -FilePath "dist/Bregma/Bregma.exe" `
+                             -ArgumentList "--selftest" `
+                             -NoNewWindow -Wait -PassThru `
+                             -RedirectStandardOutput $log `
+                             -RedirectStandardError "selftest.err"
+          Get-Content $log, "selftest.err" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) {
+            throw "the built app could not load an atlas (exit $($p.ExitCode))"
+          }
 
       # Wrap the folder into a single installer, so what people download is
       # one Setup.exe rather than a zip with a loose executable beside an
@@ -140,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Bregma-Windows-x64
-          path: installers/Bregma-Setup-x64.exe
+          path: installers/Bregma-Windows-x64-Setup.exe
           if-no-files-found: error
 
   release:

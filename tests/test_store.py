@@ -6,6 +6,7 @@ planned on the desktop stops opening on the right voxel on a phone.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -182,3 +183,46 @@ def test_version_is_consistent_across_the_packaging():
 
     iss = (root / "installers" / "bregma.iss").read_text()
     assert f'#define AppVersion "{version}"' in iss
+
+
+# The site fills its download buttons by matching asset file names. These are
+# the patterns in jerjely.github.io/assets/site.js; a build whose output does
+# not match them still publishes, but the button silently loses its download.
+SITE_PATTERNS = {
+    "windows": r"windows.*\.exe$",
+    "apple silicon": r"(arm64|applesilicon).*\.pkg$",
+    "intel": r"(x86_64|intel).*\.pkg$",
+}
+
+
+def _artifact_names() -> list[str]:
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/build.yml").read_text()
+    iss = (root / "installers" / "bregma.iss").read_text()
+
+    names = re.findall(r"Bregma-macOS-\$\{\{ matrix\.arch \}\}\.pkg", workflow)
+    expanded = [n.replace("${{ matrix.arch }}", arch)
+                for n in names for arch in ("arm64", "x86_64")]
+
+    base = re.search(r"OutputBaseFilename=(\S+)", iss).group(1)
+    expanded.append(base + ".exe")
+    return expanded
+
+
+def test_release_assets_match_the_download_buttons_on_the_site():
+    import re as _re
+
+    names = _artifact_names()
+    for label, pattern in SITE_PATTERNS.items():
+        assert any(_re.search(pattern, n, _re.I) for n in names), (
+            f"no built artifact matches the site's {label} pattern; "
+            f"built names are {names}"
+        )
+
+
+def test_the_workflow_uploads_the_installer_it_builds():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/build.yml").read_text()
+    iss = (root / "installers" / "bregma.iss").read_text()
+    base = re.search(r"OutputBaseFilename=(\S+)", iss).group(1)
+    assert f"installers/{base}.exe" in workflow
