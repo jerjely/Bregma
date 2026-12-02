@@ -9,7 +9,10 @@
 ;     iscc installers\bregma.iss
 
 #define AppName    "Bregma"
-#define AppVersion "0.1.0"
+; CI overrides this with the tag being built: iscc /DAppVersion=1.2.6 ...
+#ifndef AppVersion
+  #define AppVersion "1.2.5"
+#endif
 #define AppExe     "Bregma.exe"
 
 [Setup]

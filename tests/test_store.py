@@ -167,3 +167,18 @@ def test_the_workflow_builds_from_that_entry_point():
     ).read_text()
     assert "run_bregma.py" in workflow
     assert "bregma/__main__.py" not in workflow
+
+
+def test_version_is_consistent_across_the_packaging():
+    """The window title, the wheel and Add/Remove Programs must agree."""
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    pyproject = tomllib.load(open(root / "pyproject.toml", "rb"))
+    version = pyproject["project"]["version"]
+
+    init = (root / "bregma" / "__init__.py").read_text()
+    assert f'__version__ = "{version}"' in init
+
+    iss = (root / "installers" / "bregma.iss").read_text()
+    assert f'#define AppVersion "{version}"' in iss

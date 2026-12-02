@@ -111,7 +111,11 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc installers\bregma.iss
+          # name the build after the tag, so the installer and Add/Remove
+          # Programs agree with the release
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          if (-not $version) { $version = "0.0.0" }
+          & $iscc /DAppVersion=$version installers\bregma.iss
           Get-ChildItem installers\*.exe
 
       - uses: actions/upload-artifact@v4
